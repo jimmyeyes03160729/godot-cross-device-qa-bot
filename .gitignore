@@ -3,3 +3,4 @@ __pycache__/
 *.py[cod]
 /qa_bot_reports/
 qa_config.json
+narrative_rules.json

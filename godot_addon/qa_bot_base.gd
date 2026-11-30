@@ -36,6 +36,7 @@ var checks_passed: int = 0
 var checks_failed: int = 0
 var screens_audited: Array[Dictionary] = []
 var route_log: Array[Dictionary] = []
+var playthroughs: Array[Dictionary] = []
 var _seen_keys: Dictionary = {}
 
 
@@ -275,6 +276,45 @@ func run_stateful_softlock_fuzzer(route_name: String, steps: int, get_actions_fn
 	return true
 
 
+## The project supplies one player action at a time and checks its actual outcome.
+## Each callback returns a checkpoint, a status, and optional checks and NPC event IDs.
+func run_playthrough(route_id: String, step: Callable, max_steps: int = 600) -> Dictionary:
+	var run := {"route": route_id, "seed": run_seed, "status": "blocked",
+		"checkpoints": [], "npc_events": [], "detail": "Action limit reached"}
+	playthroughs.append(run)
+	for index in range(maxi(1, max_steps)):
+		await frames(1)
+		var outcome: Dictionary = await step.call(index)
+		var checkpoint := str(outcome.get("checkpoint", ""))
+		if not checkpoint.is_empty():
+			run.checkpoints.append(checkpoint)
+			print("[Playthrough] %s seed=%d %s" % [route_id, run_seed, checkpoint])
+		var checks: Dictionary = outcome.get("checks", {})
+		var failed: Array = checks.keys().filter(func(label): return checks[label] != true)
+		if not failed.is_empty():
+			run.detail = "Checks failed: " + ", ".join(PackedStringArray(failed))
+			break
+		var event: Dictionary = outcome.get("npc_event", {})
+		if not event.is_empty():
+			run.npc_events.append(event.duplicate(true))
+		match str(outcome.get("status", "continue")):
+			"continue": continue
+			"cleared", "defeated":
+				run.status = str(outcome["status"])
+				run.detail = str(outcome.get("detail", ""))
+				pass_check(route_id, "Playthrough ended: %s" % run.status)
+				return run
+			"blocked":
+				run.detail = str(outcome.get("detail", "No next action"))
+			_:
+				run.detail = "Invalid playthrough status: %s" % str(outcome["status"])
+		break
+	var location := str(run.checkpoints.back()) if not run.checkpoints.is_empty() else "Start"
+	add_issue("HIGH", "FUNCTIONAL", "PLAYTHROUGH_BLOCKED", "playthrough_" + route_id, route_id,
+		"%s | %s (seed=%d)" % [location, run.detail, run_seed], self, Rect2())
+	return run
+
+
 func add_issue(severity: String, category: String, code: String, screen_id: String, route_name: String, message: String, node: Node, rect: Rect2, screenshot: String = "") -> void:
 	var npath := str(node.get_path()) if node != null and node.is_inside_tree() else ""
 	var key := "%s|%s|%s|%s" % [screen_id, code, _norm_path(npath), message.substr(0, 32)]
@@ -348,6 +388,7 @@ func _write_result_json(vis: Vector2) -> void:
 		"checks_failed": checks_failed,
 		"screens_audited": screens_audited,
 		"route_log": route_log,
+		"playthroughs": playthroughs,
 		"issues": issues,
 	}
 	var f := FileAccess.open(out_dir.path_join("result_%s.json" % device_id), FileAccess.WRITE)

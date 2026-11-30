@@ -24,8 +24,8 @@ An open-source macOS automated QA playtest bot and cross-AI bug-handoff framewor
    - **文字截斷與過小字體**（`TEXT_TRUNCATED` / `TEXT_ELLIPSIS` / `FONT_TOO_SMALL`）
    - **版面超框與執行期報錯**（`OFFSCREEN_X/Y` / `GODOT_RUNTIME_ERROR` / `PROCESS_CRASH`）
    - **萬用隨機狀態機軟鎖探測器**（`run_stateful_softlock_fuzzer`：連續隨機組合 30～50 步正常與極端操作，每步驗證玩家至少仍有 1 條合法推進路徑，自動挖出**尚未遇過的全新未知軟鎖**並記錄完整 `seed`＋操作路徑重現！）
-3. **24 小時 Mac 掛機持續探索模式（`Run-QA-Bot-Continuous.command`）**
-   - 內建 `caffeinate -i` 防止 Mac 休眠。
+3. **Mac 掛機持續探索模式（`Run-QA-Bot-Continuous.command`）**
+   - 預設無時間或輪數上限，按 `Ctrl+C` 手動停止。內建 `caffeinate -i` 防止 Mac 閒置休眠。
    - 第 1 輪跑實機視窗渲染＋青藍動態島安全區＋紅框標註截圖；第 2 輪起背景無頭換隨機種子持續探索新路線，所有問題自動去重彙整至同一資料夾。
 4. **集中審核看板＋跨 AI 通用交接檔（`qa_bot_reports/latest/`）**
    - `index.html`：離線互動式看板（篩選、點擊放大標註截圖、勾選「✅ Fix / ⏭ Skip」後一鍵複製待修清單）。
@@ -56,7 +56,7 @@ python3 -m pip install pillow
 # 快速 5 代表裝置（PC + 動態島直式 + 動態島橫向 + Duo + iPad）
 ./Run-QA-Bot.command --quick
 
-# 24 小時 Mac 掛機持續隨機探索（不休眠，即時去重更新看板）
+# Mac 持續掛機探索，按 Ctrl+C 停止
 ./Run-QA-Bot-Continuous.command
 
 # 無頭極速 CI 模式（不開視窗）
@@ -79,7 +79,7 @@ godot-cross-device-qa-bot/
 ├── run_qa_bot.py                   # macOS 調度器、截圖標註、HTML 看板與 AI_FIX_HANDOFF 產生器
 ├── AI_QA_RULES_TEMPLATE.md         # 跨 AI 通用工程與 QA 鐵律範本
 ├── Run-QA-Bot.command              # macOS 單次巡檢雙擊啟動器
-├── Run-QA-Bot-Continuous.command   # macOS 24H 防休眠掛機雙擊啟動器
+├── Run-QA-Bot-Continuous.command   # macOS 防休眠掛機啟動器
 └── godot_addon/
     ├── qa_bot_base.gd              # Godot 4 通用 QA 偵測基底類別（extends Node）
     ├── qa_bot_example_routes.gd    # 遊戲路線範例腳本
@@ -87,12 +87,25 @@ godot-cross-device-qa-bot/
     └── layout_safe_area_helper.gd  # 可重用動態島四邊安全區＋手機自動旋轉 Autoload
 ```
 
+## 劇情實跑與人物羈絆 / Story Playthroughs
+
+安裝範例 runner 後，可以用虛構資料試跑一輪。相同裝置與種子會選到同一條角色路線。
+
+```bash
+python3 run_qa_bot.py --headless --devices=pc_720p --routes=story --seed=20260101 --no-open
+```
+
+- 在遊戲自己的 `run_game_routes()` 呼叫 `await run_playthrough("story", step)`。每次 `step(index)` 經由遊戲的正式入口完成一個操作，回傳 `checkpoint`，並可附上 `checks`（檢查名稱對應布林值）與 `npc_event`（人物、事件和選項 ID）。
+- 用實際的任務狀態、結緣結果與存讀檔驗證作為檢查。回傳 `status` 為 `continue`、`cleared`、`defeated` 或 `blocked`。正常戰敗會保留結果，檢查失敗或耗盡操作步數會記為中斷並留下種子與檢查點。
+- 將 `story` 加入自己的 `default_routes`，或使用 `./Run-QA-Bot-Continuous.command --routes=story` 在每輪換種子。看板可展開最近每個裝置的 20 次實跑檢查點，原始人物事件記在 `issues.json`。指定 `--max-cycles=N` 可做固定輪數的短測。
+- 每個 Godot 子進程使用獨立的暫存使用者資料目錄。遊戲端若有自訂存檔位置，仍須讓測試 runner 使用專案的測試存檔設定（例如 `--test-saves`）。可用 `runner_timeout_seconds` 調整單一裝置的執行上限。
+
 ## Cycle 1 Narrative, Naming & Continuity Static Audit (Zero-Token)
 
-On **Cycle 1 only** (automatically skipped on Cycles 2+ during 24H soak mode so static checks never waste time), `narrative_audit.py` inspects your Godot project in < 1 second:
+On **Cycle 1 only**, `narrative_audit.py` inspects the configured Godot project. Later cycles focus on runtime routes.
 
 - **GDScript `%` Format String Safety**: Catches unescaped `%` (e.g. `-5% `) before `%` format operators that would throw runtime `unsupported format character` errors.
 - **Item / Card / Relic / NPC Naming Consistency**: Detects duplicate display names across IDs, empty names, and leftover `TODO`/`FIXME` placeholders.
 - **Glossary & Terminology Drift**: Configurable via `narrative_rules.json` (`narrative_rules.example.json` included) to flag deprecated terms or inconsistent localization.
-- **Story Flag Continuity Graph**: Scans `flags["..."]` reads vs writes across all `.gd` scripts and flags conditions that are read but never written anywhere (broken / unreachable branches).
+- **Story Flag Continuity Graph** scans flag reads and assignments in the configured scripts directory. List flags supplied by save migrations or outside that directory in `external_story_flags` when the auditor cannot see their writers.
 - **Hash-Gated Semantic Review Pack**: Exports `NARRATIVE_AUDIT_PROMPT.md` with a SHA-256 fingerprint of your story files so you only spend AI tokens reviewing tone/lore continuity when scripts actually change.

@@ -1,6 +1,7 @@
 {
   "project_name": "My Godot Game",
   "flag_dict_name": "flags",
+  "external_story_flags": [],
   "scripts_dir": "scripts",
   "json_entity_globs": [
     "data/**/*.json"

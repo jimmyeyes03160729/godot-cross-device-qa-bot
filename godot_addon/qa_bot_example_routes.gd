@@ -7,6 +7,8 @@ func run_game_routes() -> void:
 		await _route_main_menu()
 	if routes.has("softlock"):
 		await _route_softlock_invariants()
+	if routes.has("story"):
+		await _route_story()
 
 
 func _route_main_menu() -> void:
@@ -52,11 +54,56 @@ func _route_softlock_invariants() -> void:
 			})
 		return acts
 	var check_invariant := func() -> String:
-		var can_quest := not demo["quests_locked"]
-		var can_dungeon := demo["dungeon_open"] and demo["penalty_left"] == 0
+		var can_quest: bool = not demo["quests_locked"]
+		var can_dungeon: bool = demo["dungeon_open"] and demo["penalty_left"] == 0
 		if not (can_quest or can_dungeon):
 			return "0 progression paths available (state=%s)" % str(demo)
 		if demo["penalty_left"] > 0 and not can_quest:
 			return "Penalty active (%d left) but quest board is locked!" % demo["penalty_left"]
 		return ""
 	run_stateful_softlock_fuzzer(rname, 30, get_actions, check_invariant)
+
+
+## Synthetic example. Real adapters should call their game's dialogue, quest and save APIs.
+func _route_story() -> void:
+	var candidates := ["npc_a", "npc_b", "npc_c"]
+	var first: String = candidates[posmod(run_seed, candidates.size())]
+	var second: String = candidates[posmod(run_seed + 1, candidates.size())]
+	var demo := {"chapter": 1, "companion": "", "affinity": {}, "quests": {}}
+	await run_playthrough("story", func(index: int) -> Dictionary:
+		match index:
+			0:
+				demo.quests["starter"] = true
+				demo.chapter += 1
+				return {"checkpoint": "Starter quest unlocks chapter 2",
+					"checks": {"Chapter cleared": demo.chapter == 2}}
+			1:
+				_choose_companion(demo, first)
+				return {"checkpoint": "Meet the first companion candidate",
+					"npc_event": {"npc": first, "kind": "companion", "action": "accept"},
+					"checks": {"Companion recorded": demo.companion == first,
+						"Affinity awarded": demo.affinity.get(first) == 2}}
+			2:
+				_choose_companion(demo, second)
+				return {"checkpoint": "Respond to a second proposal",
+					"npc_event": {"npc": second, "kind": "companion", "action": "retain_existing"},
+					"checks": {"Existing companion retained": demo.companion == first,
+						"Second candidate affinity awarded": demo.affinity.get(second) == 1}}
+			3:
+				demo.quests["side_request"] = true
+				return {"checkpoint": "Complete the NPC request",
+					"npc_event": {"npc": second, "kind": "request", "action": "complete"}}
+		var restored: Dictionary = JSON.parse_string(JSON.stringify(demo))
+		return {"checkpoint": "Restore the save and check the ending", "status": "cleared",
+			"checks": {"Companion survives reload": restored.companion == first,
+				"Affinity survives reload": restored.affinity.get(second) == 1,
+				"Quest survives reload": restored.quests.get("side_request") == true}}
+	)
+
+
+func _choose_companion(state: Dictionary, npc: String) -> void:
+	if state.companion.is_empty():
+		state.companion = npc
+		state.affinity[npc] = 2
+	else:
+		state.affinity[npc] = 1

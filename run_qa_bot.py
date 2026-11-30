@@ -16,7 +16,7 @@ Outputs into `qa_bot_reports/latest/`:
 Usage:
   python3 run_qa_bot.py                      # Single full pass (12 devices, real screenshots)
   python3 run_qa_bot.py --quick              # Fast 5 representative devices
-  python3 run_qa_bot.py --soak               # 24H continuous soak mode (new seed every cycle)
+  python3 run_qa_bot.py --soak               # Continuous runs until stopped (new seed every cycle)
   python3 run_qa_bot.py --headless           # Fast CI headless mode (no GUI windows)
   python3 run_qa_bot.py --config=my_game.json
 """
@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -69,9 +70,11 @@ def parse_args(argv: list[str]) -> dict:
         "soak_headless_after_first": True,
         "interval": 15,
         "max_cycles": 0,
+        "seed": 20260101,
         "devices": [],
         "routes": "",
         "skip_narrative": False,
+        "publish_latest": True,
     }
     for a in argv:
         if a == "--quick":
@@ -82,6 +85,8 @@ def parse_args(argv: list[str]) -> dict:
             opts["no_open"] = True
         elif a == "--skip-narrative":
             opts["skip_narrative"] = True
+        elif a == "--no-latest":
+            opts["publish_latest"] = False
         elif a in ("--soak", "--continuous"):
             opts["soak"] = True
         elif a == "--soak-render-all":
@@ -92,6 +97,8 @@ def parse_args(argv: list[str]) -> dict:
             opts["interval"] = max(0, int(a[11:]))
         elif a.startswith("--max-cycles="):
             opts["max_cycles"] = max(0, int(a[13:]))
+        elif a.startswith("--seed="):
+            opts["seed"] = int(a.split("=", 1)[1])
         elif a.startswith("--devices="):
             opts["devices"] = [x.strip() for x in a[10:].split(",") if x.strip()]
         elif a.startswith("--routes="):
@@ -186,23 +193,34 @@ def run_device(cfg: dict, dev: dict, out_dir: Path, opts: dict, run_seed: int, f
         ]
     )
 
+    res_file = out_dir / f"result_{did}.json"
+    res_file.unlink(missing_ok=True)
+    timeout = int(cfg.get("runner_timeout_seconds", 120))
     print(f"▶ [{did}] {dev['name']} ({w}x{h}, seed={run_seed}, {'headless' if use_headless else 'rendered'}) ...")
     t0 = time.time()
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+        with tempfile.TemporaryDirectory(prefix="godot-qa-") as run_home:
+            proc = subprocess.run(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+                errors="replace", timeout=timeout, env={**os.environ, "HOME": run_home, "XDG_DATA_HOME": run_home},
+            )
         stdout_txt, rc = proc.stdout, proc.returncode
     except subprocess.TimeoutExpired as exc:
-        stdout_txt = (exc.stdout or "") + "\nERROR: QA Bot timed out after 120s (possible freeze / infinite loop)"
+        partial = exc.stdout or ""
+        stdout_txt = partial.decode("utf-8", errors="replace") if isinstance(partial, bytes) else partial
+        stdout_txt += f"\n[QABot] timed out after {timeout}s"
         rc = 124
     elapsed = time.time() - t0
     log_path = out_dir / "logs" / f"{did}_s{run_seed}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text(stdout_txt, encoding="utf-8")
 
-    res_file = out_dir / f"result_{did}.json"
-    if res_file.exists():
+    try:
         data = json.loads(res_file.read_text(encoding="utf-8"))
-    else:
+    except (OSError, ValueError):
+        data = None
+    missing_result = not isinstance(data, dict) or data.get("device_id") != did
+    if missing_result:
         data = {
             "device_id": did,
             "window_size": [w, h],
@@ -214,7 +232,7 @@ def run_device(cfg: dict, dev: dict, out_dir: Path, opts: dict, run_seed: int, f
             "safe_left": safe_left,
             "safe_right": safe_right,
             "checks_passed": 0,
-            "checks_failed": 1,
+            "checks_failed": 0,
             "screens_audited": [],
             "route_log": [],
             "issues": [],
@@ -227,16 +245,19 @@ def run_device(cfg: dict, dev: dict, out_dir: Path, opts: dict, run_seed: int, f
     data["seed"] = run_seed
 
     rt_errs = extract_runtime_errors(stdout_txt, did)
-    if rc != 0:
+    if rc != 0 or missing_result:
+        code = "PROCESS_TIMEOUT" if rc == 124 else "PROCESS_CRASH" if rc else "RESULT_MISSING"
+        reason = (f"Godot timed out after {timeout}s" if rc == 124 else
+                  f"Godot exited with code {rc}" if rc else "Godot did not return a valid result")
         rt_errs.append(
             {
                 "device": did,
                 "severity": "CRITICAL",
                 "category": "RUNTIME",
-                "code": "PROCESS_CRASH",
+                "code": code,
                 "screen": "runtime",
                 "route": f"Godot Process (seed={run_seed})",
-                "message": f"Godot exited with code {rc} (see logs/{did}_s{run_seed}.log)",
+                "message": f"{reason} (see logs/{did}_s{run_seed}.log)",
                 "node_path": "",
                 "rect": [0, 0, 0, 0],
                 "screenshot": "",
@@ -246,6 +267,10 @@ def run_device(cfg: dict, dev: dict, out_dir: Path, opts: dict, run_seed: int, f
     data["checks_failed"] = int(data.get("checks_failed", 0)) + len(rt_errs)
     print(f"  ✓ [{did}] {elapsed:.1f}s | passed {data['checks_passed']} | issues {len(data['issues'])}")
     return data
+
+
+def recent_playthroughs(results: list[dict]) -> list[tuple[str, dict]]:
+    return [(device["device_name"], run) for device in results for run in device.get("playthroughs", [])]
 
 
 def annotate_screenshots(results: list[dict], out_dir: Path) -> None:
@@ -410,6 +435,14 @@ def write_summary_md(cfg: dict, results: list[dict], all_issues: list[dict], out
         lines.append(
             f"| {r['device_name']} | {r['device_category']} | {ws[0]}×{ws[1]} | {vs[0]}×{vs[1]} | {int(r.get('safe_top',0))}/{int(r.get('safe_bottom',0))}/{int(r.get('safe_left',0))}/{int(r.get('safe_right',0))} | {r['checks_passed']} | {len(r['issues'])} | {r['elapsed_sec']}s |"
         )
+    runs = recent_playthroughs(results)
+    if runs:
+        lines.extend(["", "## Playthroughs", "", "| Device | Route | Seed | Outcome | NPC events | Last checkpoint |",
+                      "|---|---|---|---|---|---|"])
+        for device_name, run in runs:
+            last = next(reversed(run.get("checkpoints", [])), "")
+            cells = (device_name, run["route"], run["seed"], run["status"], len(run.get("npc_events", [])), last)
+            lines.append("| " + " | ".join(str(cell).replace("|", "\\|").replace("\n", " ") for cell in cells) + " |")
     (out_dir / "SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -420,7 +453,16 @@ def write_html_dashboard(cfg: dict, results: list[dict], all_issues: list[dict],
     total_passed = sum(int(r.get("checks_passed", 0)) for r in results)
     total_screens = sum(len(r.get("screens_audited", [])) for r in results)
     data_blob = json.dumps({"run_id": run_id, "devices": results, "issues": all_issues}, ensure_ascii=False)
+    data_blob = data_blob.replace("<", "\\u003c")
     pname = html.escape(cfg.get("project_name", "Godot 4 Game"))
+    playthrough_rows = []
+    for device_name, run in recent_playthroughs(results):
+        title = html.escape(f"{device_name} · {run['route']} · {run['seed']} · {run['status']}")
+        detail = html.escape(str(run.get("detail", "")))
+        checkpoints = "".join(f"<li>{html.escape(str(step))}</li>" for step in run.get("checkpoints", []))
+        event_count = len(run.get("npc_events", []))
+        playthrough_rows.append(f"<details><summary>{title} · {event_count} NPC events</summary><p>{detail}</p><ol>{checkpoints}</ol></details>")
+    playthrough_section = "<section><h2>Playthroughs</h2>" + "".join(playthrough_rows) + "</section>" if playthrough_rows else ""
     page = f"""<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -472,6 +514,7 @@ def write_html_dashboard(cfg: dict, results: list[dict], all_issues: list[dict],
   </div>
 </header>
 <div class="wrap">
+  {playthrough_section}
   <div class="stats">
     <div class="stat"><div class="sub">Devices</div><div class="v">{len(results)}</div></div>
     <div class="stat"><div class="sub">Screens</div><div class="v">{total_screens}</div></div>
@@ -542,7 +585,7 @@ def _update_latest_symlink(out_dir: Path) -> None:
     latest.symlink_to(out_dir.name)
 
 
-def _flush(cfg: dict, results_map: dict[str, dict], unique_issues: list[dict], out_dir: Path, label: str) -> None:
+def _flush(cfg: dict, results_map: dict[str, dict], unique_issues: list[dict], out_dir: Path, label: str, publish_latest: bool) -> None:
     results = list(results_map.values())
     annotate_screenshots(results, out_dir)
     (out_dir / "issues.json").write_text(
@@ -552,16 +595,25 @@ def _flush(cfg: dict, results_map: dict[str, dict], unique_issues: list[dict], o
     write_summary_md(cfg, results, unique_issues, out_dir, label)
     write_ai_handoff_md(cfg, results, unique_issues, out_dir, label)
     write_html_dashboard(cfg, results, unique_issues, out_dir, label)
-    _update_latest_symlink(out_dir)
+    if publish_latest:
+        _update_latest_symlink(out_dir)
 
 
 def main() -> int:
     opts = parse_args(sys.argv[1:])
     cfg = load_config(opts["config"])
     devices = load_devices(opts)
+    if not devices:
+        print("No matching device profiles.", file=sys.stderr)
+        return 2
     run_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_dir = REPORTS_ROOT / (f"soak_{run_id}" if opts["soak"] else run_id)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    REPORTS_ROOT.mkdir(parents=True, exist_ok=True)
+    prefix = f"soak_{run_id}_" if opts["soak"] else f"{run_id}_"
+    out_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=REPORTS_ROOT))
+    run_id = out_dir.name
+    if opts["soak"]:
+        scope = f"up to {opts['max_cycles']} cycles" if opts["max_cycles"] else "no time or cycle limit"
+        print(f"Continuous QA ({scope}). Press Ctrl+C to stop.")
 
     results_map: dict[str, dict] = {}
     unique_issues: list[dict] = []
@@ -589,13 +641,15 @@ def main() -> int:
                     f"issues={len(nres['issues'])} hash={nres.get('narrative_hash', '')}"
                 )
             for idx, dev in enumerate(devices):
-                seed = 20260101 + (cycle - 1) * 997 + idx * 31
+                seed = opts["seed"] + (cycle - 1) * 997 + idx * 31
                 res = run_device(cfg, dev, out_dir, opts, seed, force_headless)
                 did = dev["id"]
                 if did in results_map:
                     prev = results_map[did]
                     prev["checks_passed"] = int(prev.get("checks_passed", 0)) + int(res.get("checks_passed", 0))
+                    prev["checks_failed"] = int(prev.get("checks_failed", 0)) + int(res.get("checks_failed", 0))
                     prev["elapsed_sec"] = round(float(prev.get("elapsed_sec", 0)) + float(res.get("elapsed_sec", 0)), 1)
+                    prev["playthroughs"] = (prev.get("playthroughs", []) + res.get("playthroughs", []))[-20:]
                 else:
                     results_map[did] = res
                 for iss in res.get("issues", []):
@@ -607,7 +661,7 @@ def main() -> int:
                         if iss not in results_map[did]["issues"]:
                             results_map[did]["issues"].append(iss)
                 label = f"{run_id} (cycle {cycle})" if opts["soak"] else run_id
-                _flush(cfg, results_map, unique_issues, out_dir, label)
+                _flush(cfg, results_map, unique_issues, out_dir, label, opts["publish_latest"])
             if not opened and not opts["no_open"] and sys.platform == "darwin":
                 opened = True
                 subprocess.run(["open", str(out_dir / "index.html")], check=False)

@@ -5,6 +5,7 @@
   "runner_scene": "res://tests/qa_bot_runner.tscn",
   "extra_godot_args": ["--test-saves"],
   "default_routes": "ui,gameplay,softlock,fuzz",
+  "runner_timeout_seconds": 240,
   "paper_bg_hex": "#F6EEDC",
   "screen_file_hints": {
     "title": "scripts/title_view.gd",

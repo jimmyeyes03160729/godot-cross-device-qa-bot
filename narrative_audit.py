@@ -177,7 +177,8 @@ def check_glossary_terms(project_root: Path, rules: dict) -> tuple[int, list[dic
     return checks, issues
 
 
-def check_story_flags(project_root: Path, scripts_dir: str, flag_dict: str) -> tuple[int, list[dict]]:
+def check_story_flags(project_root: Path, scripts_dir: str, flag_dict: str,
+                      external_flags: list[str] | None = None) -> tuple[int, list[dict]]:
     issues: list[dict] = []
     checks = 0
     root = project_root / scripts_dir
@@ -189,18 +190,19 @@ def check_story_flags(project_root: Path, scripts_dir: str, flag_dict: str) -> t
     dyn_prefixes: set[str] = set()
 
     esc_dict = re.escape(flag_dict)
-    write_re = re.compile(rf'\b{esc_dict}\["([a-zA-Z0-9_]+)"\]\s*(?:=|\+=|-=)')
+    assignment = r'(?:(?:\+|-)=|=(?!=))'
+    write_re = re.compile(rf'\b{esc_dict}\["([a-zA-Z0-9_]+)"\]\s*{assignment}')
     read_get_re = re.compile(rf'\b{esc_dict}\.(?:get|has)\("([a-zA-Z0-9_]+)"\s*(?:,|\))')
     read_idx_re = re.compile(rf'\b{esc_dict}\["([a-zA-Z0-9_]+)"\]')
-    dyn_re = re.compile(rf'\b{esc_dict}\["([a-zA-Z0-9_]+)(?:%|\{{)|{esc_dict}\["([a-zA-Z0-9_]+)"\s*\+')
+    dyn_re = re.compile(
+        rf'\b{esc_dict}\["([a-zA-Z0-9_]+)(?:"\s*\+|%[^"\n]*"\s*%)[^\n]*?\]\s*{assignment}'
+    )
 
     for gd in sorted(root.rglob("*.gd")):
         rel = str(gd.relative_to(project_root))
         text = _strip_gd_comments(gd.read_text(encoding="utf-8", errors="replace"))
         for dm in dyn_re.finditer(text):
-            p = dm.group(1) or dm.group(2)
-            if p:
-                dyn_prefixes.add(p)
+            dyn_prefixes.add(dm.group(1))
         for lineno, line in enumerate(text.splitlines(), start=1):
             loc = f"{rel}:{lineno}"
             line_writes = set()
@@ -215,7 +217,7 @@ def check_story_flags(project_root: Path, scripts_dir: str, flag_dict: str) -> t
 
     for k, locs in sorted(reads.items()):
         checks += 1
-        if k in written or any(k.startswith(dp) for dp in dyn_prefixes):
+        if k in written or k in (external_flags or []) or any(k.startswith(dp) for dp in dyn_prefixes):
             continue
         issues.append(
             _issue(
@@ -247,7 +249,7 @@ def run_narrative_audit(project_root: Path, out_dir: Path, rules_path: Path | No
     c1, i1 = check_gd_format_strings(project_root, scripts_dir)
     c2, i2, catalog = check_json_entities(project_root, globs)
     c3, i3 = check_glossary_terms(project_root, rules)
-    c4, i4 = check_story_flags(project_root, scripts_dir, flag_dict)
+    c4, i4 = check_story_flags(project_root, scripts_dir, flag_dict, rules.get("external_story_flags", []))
     total_checks = c1 + c2 + c3 + c4
     all_issues = i1 + i2 + i3 + i4
 
