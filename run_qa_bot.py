@@ -574,7 +574,7 @@ def main() -> int:
             cycle += 1
             force_headless = opts["soak"] and opts["soak_headless_after_first"] and cycle > 1
             if cycle == 1 and not opts["skip_narrative"] and run_narrative_audit is not None:
-                proj_path = Path(cfg["godot_project_path"]).resolve()
+                proj_path = Path(cfg.get("project_root") or cfg.get("godot_project_path") or ".").resolve()
                 rules_file = BOT_ROOT / "narrative_rules.json"
                 nres = run_narrative_audit(proj_path, out_dir, rules_file if rules_file.exists() else None)
                 results_map["static_narrative"] = nres
