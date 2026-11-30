@@ -1,0 +1,25 @@
+{
+  "project_name": "My Godot 4 Game",
+  "project_root": "/path/to/your/godot_project",
+  "godot_bin": "/Applications/Godot.app/Contents/MacOS/Godot",
+  "runner_scene": "res://tests/qa_bot_runner.tscn",
+  "extra_godot_args": ["--test-saves"],
+  "default_routes": "ui,gameplay,softlock,fuzz",
+  "paper_bg_hex": "#F6EEDC",
+  "screen_file_hints": {
+    "title": "scripts/title_view.gd",
+    "settings": "scripts/settings_view.gd",
+    "gameplay": "scripts/gameplay_view.gd"
+  },
+  "project_rules": [
+    "PC 原圖與桌機預設版面零影響：不得壓縮原圖或破壞 1280×720 預設排版。",
+    "所有安全區一律透過 SafeArea 輔助方法讀取（safe_top / safe_bottom / safe_left / safe_right），不可寫死固定 px。",
+    "淺色背景上的 CheckBox / Button 必須同時設定 normal / pressed / hover / hover_pressed / focus 五態字色並關閉 focus_mode，防止手機點擊後變白字看不清。",
+    "手機捲動清單（ScrollContainer）內子元件一律 MOUSE_FILTER_PASS，自訂點擊只在放手且位移 <= 10px 時觸發。",
+    "所有自動化測試必須隔離存檔（--test-saves）且依序執行，不可並行踩檔，絕不可碰玩家真實存檔。"
+  ],
+  "verify_commands": [
+    "/Applications/Godot.app/Contents/MacOS/Godot --headless --path . res://tests/qa_bot_runner.tscn -- --test-saves --qa-bot",
+    "python3 run_qa_bot.py --quick --no-open"
+  ]
+}
