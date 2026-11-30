@@ -243,6 +243,38 @@ func pass_check(route_name: String, detail: String) -> void:
 	route_log.append({"status": "PASS", "route": route_name, "detail": detail})
 
 
+## Universal Stateful Softlock Fuzzer
+## -----------------------------------------------------------------------------
+## Pass:
+##   - route_name: String label
+##   - steps: Number of random actions to execute sequentially (e.g. 40)
+##   - get_actions_fn: Callable() -> Array[Dictionary] of {"name": String, "run": Callable}
+##   - check_invariant_fn: Callable() -> String (return "" if valid, or error reason if softlocked!)
+## Automatically logs the exact seed + action trace if any unknown softlock is discovered!
+func run_stateful_softlock_fuzzer(route_name: String, steps: int, get_actions_fn: Callable, check_invariant_fn: Callable) -> bool:
+	var history: Array[String] = []
+	for step_i in range(steps):
+		var avail: Array = get_actions_fn.call()
+		if avail.is_empty():
+			var trace := " -> ".join(history.slice(maxi(0, history.size() - 12)))
+			add_issue("CRITICAL", "SOFTLOCK", "UNIVERSAL_SOFTLOCK_NO_ACTION", "softlock_fuzzer", route_name,
+				"Softlock discovered at step %d: 0 valid actions available! (seed=%d) | Trace: %s" % [step_i, run_seed, trace], self, Rect2())
+			return false
+		var pick: Dictionary = avail[randi() % avail.size()]
+		var aname := str(pick.get("name", "action"))
+		var fn: Callable = pick["run"]
+		fn.call()
+		history.append("%d:%s" % [step_i, aname])
+		var violation := str(check_invariant_fn.call())
+		if violation != "":
+			var trace := " -> ".join(history.slice(maxi(0, history.size() - 12)))
+			add_issue("CRITICAL", "SOFTLOCK", "UNIVERSAL_SOFTLOCK_INVARIANT", "softlock_fuzzer", route_name,
+				"Softlock invariant failed at step %d: %s (seed=%d) | Trace: %s" % [step_i, violation, run_seed, trace], self, Rect2())
+			return false
+	pass_check(route_name, "Stateful softlock fuzzer passed %d random steps (seed=%d)" % [steps, run_seed])
+	return true
+
+
 func add_issue(severity: String, category: String, code: String, screen_id: String, route_name: String, message: String, node: Node, rect: Rect2, screenshot: String = "") -> void:
 	var npath := str(node.get_path()) if node != null and node.is_inside_tree() else ""
 	var key := "%s|%s|%s|%s" % [screen_id, code, _norm_path(npath), message.substr(0, 32)]

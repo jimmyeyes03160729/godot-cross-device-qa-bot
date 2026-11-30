@@ -29,8 +29,10 @@
    - On portrait mobile screens, battle logs / dialogue banners placed above enemies must auto-fade (`~2.5s`) and stay compact (<= 2 lines) so they never permanently obstruct enemy intents or HP bars.
 
 ## 4. Softlock & State-Machine Invariant Guardrails
-9. **Always Assert Progression Invariants**:
-   - After every win, death, retreat, quest completion, or reload, assert that the player still has at least one valid progression path (e.g., penalty/recoil states must NEVER simultaneously lock the recovery quest/bounty board!).
+9. **Universal Progress Invariant + Stateful Softlock Fuzzing (`run_stateful_softlock_fuzzer`)**:
+   - Don't only test known past softlocks — run a **30–50 step randomized state-machine fuzzer** every soak cycle (combining wins, deaths, retreats, penalties, bankruptcy, save/reload, town travel, and reincarnation in chaotic human order).
+   - After EVERY single step, assert the **Universal Progress Invariant**: *the player MUST always have at least 1 valid progression action available* (e.g., `can_quest or can_dungeon or can_breakthrough or can_final_boss`), plus sanity invariants (`hp > 0`, `deck not empty`, `currency >= 0`, penalty/recoil states NEVER lock recovery quests).
+   - When violated, automatically capture the exact `seed` + action trace into `AI_FIX_HANDOFF.md` for 100% deterministic reproduction.
    - Every save loader (`apply_dict`) must auto-heal corrupted or legacy softlocked states on load.
 10. **Isolated Sequential Testing (`--test-saves`)**:
     - Never touch real player save slots during automated QA.

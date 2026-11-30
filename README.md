@@ -23,7 +23,7 @@ An open-source macOS automated QA playtest bot and cross-AI bug-handoff framewor
    - **點擊變白字反差偵測**（`LOW_CONTRAST_STATE`：自動切換核取方塊並檢測 5 態 WCAG 對比度）
    - **文字截斷與過小字體**（`TEXT_TRUNCATED` / `TEXT_ELLIPSIS` / `FONT_TOO_SMALL`）
    - **版面超框與執行期報錯**（`OFFSCREEN_X/Y` / `GODOT_RUNTIME_ERROR` / `PROCESS_CRASH`）
-   - **自訂遊戲軟鎖不變量**（Softlock Invariants & Random-Seed Fuzzing）
+   - **萬用隨機狀態機軟鎖探測器**（`run_stateful_softlock_fuzzer`：連續隨機組合 30～50 步正常與極端操作，每步驗證玩家至少仍有 1 條合法推進路徑，自動挖出**尚未遇過的全新未知軟鎖**並記錄完整 `seed`＋操作路徑重現！）
 3. **24 小時 Mac 掛機持續探索模式（`Run-QA-Bot-Continuous.command`）**
    - 內建 `caffeinate -i` 防止 Mac 休眠。
    - 第 1 輪跑實機視窗渲染＋青藍動態島安全區＋紅框標註截圖；第 2 輪起背景無頭換隨機種子持續探索新路線，所有問題自動去重彙整至同一資料夾。
