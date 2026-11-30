@@ -86,3 +86,13 @@ godot-cross-device-qa-bot/
     ├── qa_bot_runner.tscn          # 測試執行場景
     └── layout_safe_area_helper.gd  # 可重用動態島四邊安全區＋手機自動旋轉 Autoload
 ```
+
+## Cycle 1 Narrative, Naming & Continuity Static Audit (Zero-Token)
+
+On **Cycle 1 only** (automatically skipped on Cycles 2+ during 24H soak mode so static checks never waste time), `narrative_audit.py` inspects your Godot project in < 1 second:
+
+- **GDScript `%` Format String Safety**: Catches unescaped `%` (e.g. `-5% `) before `%` format operators that would throw runtime `unsupported format character` errors.
+- **Item / Card / Relic / NPC Naming Consistency**: Detects duplicate display names across IDs, empty names, and leftover `TODO`/`FIXME` placeholders.
+- **Glossary & Terminology Drift**: Configurable via `narrative_rules.json` (`narrative_rules.example.json` included) to flag deprecated terms or inconsistent localization.
+- **Story Flag Continuity Graph**: Scans `flags["..."]` reads vs writes across all `.gd` scripts and flags conditions that are read but never written anywhere (broken / unreachable branches).
+- **Hash-Gated Semantic Review Pack**: Exports `NARRATIVE_AUDIT_PROMPT.md` with a SHA-256 fingerprint of your story files so you only spend AI tokens reviewing tone/lore continuity when scripts actually change.

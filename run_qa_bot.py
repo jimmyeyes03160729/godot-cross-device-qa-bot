@@ -44,6 +44,12 @@ BOT_ROOT = Path(__file__).resolve().parent
 DEVICES_JSON = BOT_ROOT / "devices.json"
 REPORTS_ROOT = BOT_ROOT / "qa_bot_reports"
 
+sys.path.insert(0, str(BOT_ROOT))
+try:
+    from narrative_audit import run_narrative_audit
+except ImportError:
+    run_narrative_audit = None
+
 BENIGN_ERROR_PATTERNS = (
     "ObjectDB instances were leaked",
     "resources still in use at exit",
@@ -65,6 +71,7 @@ def parse_args(argv: list[str]) -> dict:
         "max_cycles": 0,
         "devices": [],
         "routes": "",
+        "skip_narrative": False,
     }
     for a in argv:
         if a == "--quick":
@@ -73,6 +80,8 @@ def parse_args(argv: list[str]) -> dict:
             opts["headless"] = True
         elif a == "--no-open":
             opts["no_open"] = True
+        elif a == "--skip-narrative":
+            opts["skip_narrative"] = True
         elif a in ("--soak", "--continuous"):
             opts["soak"] = True
         elif a == "--soak-render-all":
@@ -564,6 +573,21 @@ def main() -> int:
         while True:
             cycle += 1
             force_headless = opts["soak"] and opts["soak_headless_after_first"] and cycle > 1
+            if cycle == 1 and not opts["skip_narrative"] and run_narrative_audit is not None:
+                proj_path = Path(cfg["godot_project_path"]).resolve()
+                rules_file = BOT_ROOT / "narrative_rules.json"
+                nres = run_narrative_audit(proj_path, out_dir, rules_file if rules_file.exists() else None)
+                results_map["static_narrative"] = nres
+                for iss in nres.get("issues", []):
+                    k = _issue_dedup_key(iss)
+                    if k not in seen_keys:
+                        seen_keys.add(k)
+                        iss["first_seen_cycle"] = cycle
+                        unique_issues.append(iss)
+                print(
+                    f"[Cycle 1 Narrative/Naming Audit] passed={nres['checks_passed']} "
+                    f"issues={len(nres['issues'])} hash={nres.get('narrative_hash', '')}"
+                )
             for idx, dev in enumerate(devices):
                 seed = 20260101 + (cycle - 1) * 997 + idx * 31
                 res = run_device(cfg, dev, out_dir, opts, seed, force_headless)

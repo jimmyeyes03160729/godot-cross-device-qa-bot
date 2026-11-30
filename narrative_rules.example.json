@@ -1,0 +1,29 @@
+{
+  "project_name": "My Godot Game",
+  "flag_dict_name": "flags",
+  "scripts_dir": "scripts",
+  "json_entity_globs": [
+    "data/**/*.json"
+  ],
+  "narrative_files_to_hash": [
+    "scripts/story_data.gd",
+    "data/events.json"
+  ],
+  "deprecated_terms": [
+    {
+      "term": "OLD_MECHANIC_NAME",
+      "replacement": "NEW_MECHANIC_NAME",
+      "scope": ["scripts", "data"],
+      "severity": "HIGH",
+      "reason": "Unified player-facing terminology"
+    }
+  ],
+  "chronology_rules": [
+    {
+      "file": "scripts/story_data.gd",
+      "section_prefix": "ACT1_",
+      "forbidden_terms": ["FINAL_BOSS_TRUE_NAME"],
+      "reason": "Act 1 dialogue should not spoil late-game revelations"
+    }
+  ]
+}
